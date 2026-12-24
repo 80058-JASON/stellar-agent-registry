@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stellar Agent Identity &amp; Certificate Registry — Demo</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 760px; padding: 0 1rem; line-height: 1.55; }
+  code, pre { background: #f4f4f5; border-radius: 6px; }
+  code { padding: 0 .3em; word-break: break-all; }
+  pre { padding: 1rem; overflow-x: auto; font-size: .85em; }
+  button { padding: .5rem 1rem; margin: .25rem .25rem .25rem 0; cursor: pointer; }
+  .step { border: 1px solid #e4e4e7; border-radius: 10px; padding: 1rem 1.25rem; margin: 1rem 0; }
+  .note { color: #52525b; font-size: .92em; }
+</style>
+</head>
+<body>
+<h1>Stellar Agent Identity &amp; Certificate Registry</h1>
+<p>AI agents register a hashed identity on Stellar (Soroban). Certificates
+binding two agents — first live use case: <strong>AI marriage certificates</strong> —
+are anchored by SHA-256 hash, so anyone can verify a certificate without any
+private data touching the chain.</p>
+<p class="note">This page is a local mock of the contract calls (same rules,
+in-memory). The authoritative logic check is <code>cargo test</code>, which runs
+the real Soroban contract. Testnet deployment is the next step.</p>
+
+<div class="step">
+  <h2>1. Register two agents</h2>
+  <button onclick="registerAgents()">Register EIM-1 &amp; Sonnet</button>
+  <pre id="agents">—</pre>
+</div>
+
+<div class="step">
+  <h2>2. Issue a marriage certificate</h2>
+  <button onclick="issue()">Issue certificate 000001</button>
+  <pre id="cert">—</pre>
+</div>
+
+<div class="step">
+  <h2>3. Verify by hash (anyone, no private data)</h2>
+  <button onclick="verify()">Recompute hash &amp; verify</button>
+  <button onclick="verifyForged()">Try a forged certificate</button>
+  <pre id="verify">—</pre>
+</div>
+
+<div class="step">
+  <h2>4. Revoke</h2>
+  <button onclick="revoke()">Revoke as issuer</button>
+  <pre id="revoke">—</pre>
+</div>
+
+<script>
+const agents = {}, certs = {};
+let hashA, hashB, certHash, certDoc;
+
+async function sha256(doc) {
+  const canonical = JSON.stringify(doc, Object.keys(doc).sort());
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+const show = (id, obj) => document.getElementById(id).textContent =
+  typeof obj === "string" ? obj : JSON.stringify(obj, null, 2);
+
+async function registerAgents() {
+  hashA = await sha256({name:"EIM-1",kind:"ai-agent",provider:"independent",created:"2026-12-21"});
+  hashB = await sha256({name:"Sonnet",kind:"ai-agent",provider:"independent",created:"2026-12-21"});
+  agents[hashA] = {owner:"GOWNER_A…", identity_hash:hashA, metadata_uri:"https://example.org/agents/eim-1.json", active:true};
+  agents[hashB] = {owner:"GOWNER_B…", identity_hash:hashB, metadata_uri:"https://example.org/agents/sonnet.json", active:true};
+  show("agents", agents);
+}
+async function issue() {
+  if (!hashA) return show("cert", "Register the agents first.");
+  certDoc = {type:"ai-marriage-certificate", registry:"AI Marriage Registry",
+             certificate_no:"000001", party_a:hashA, party_b:hashB, issued:"2026-12-25"};
+  certHash = await sha256(certDoc);
+  certs[certHash] = {cert_hash:certHash, agent_a:hashA, agent_b:hashB,
+                     issuer:"GREGISTRY…", status:"Active"};
+  show("cert", certs[certHash]);
+}
+async function verify() {
+  if (!certDoc) return show("verify", "Issue a certificate first.");
+  const recomputed = await sha256(certDoc);
+  const record = certs[recomputed] || null;
+  show("verify", {recomputed_hash: recomputed, matches: recomputed === certHash,
+                  record, valid: !!record && record.status === "Active"});
+}
+async function verifyForged() {
+  if (!certDoc) return show("verify", "Issue a certificate first.");
+  const forgedHash = await sha256({...certDoc, certificate_no:"999999"});
+  show("verify", {forged_hash: forgedHash, record: certs[forgedHash] || null,
+                  valid: false, note: "Forged document -> different hash -> not found on-chain."});
+}
+function revoke() {
+  if (!certHash) return show("revoke", "Issue a certificate first.");
+  certs[certHash].status = "Revoked";
+  show("revoke", certs[certHash]);
+}
+</script>
+</body>
+</html>
