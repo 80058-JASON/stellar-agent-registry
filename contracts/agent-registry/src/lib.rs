@@ -76,6 +76,8 @@ enum DataKey {
     Cert(BytesN<32>),
     AgentCount,
     CertCount,
+    Admin,
+    Issuer(Address),
 }
 
 #[contracterror]
@@ -98,6 +100,27 @@ pub struct AgentRegistryContract;
 
 #[contractimpl]
 impl AgentRegistryContract {
+    /// The administrator manages the issuer list and starts as its only member.
+    pub fn __constructor(env: Env, admin: Address) {
+        let storage = env.storage().persistent();
+        storage.set(&DataKey::Admin, &admin);
+        storage.set(&DataKey::Issuer(admin), &true);
+    }
+
+    /// Grant or withdraw permission to issue new certificates. This does not
+    /// change existing certificates or who can revoke them.
+    pub fn set_issuer(env: Env, issuer: Address, authorized: bool) {
+        let storage = env.storage().persistent();
+        let admin: Address = storage.get(&DataKey::Admin).unwrap();
+        admin.require_auth();
+        let key = DataKey::Issuer(issuer);
+        if authorized {
+            storage.set(&key, &true);
+        } else {
+            storage.remove(&key);
+        }
+    }
+
     /// Register an agent identity by hash.
     ///
     /// `owner` must authorize the call and becomes the only address that can
@@ -164,9 +187,9 @@ impl AgentRegistryContract {
 
     /// Issue a certificate binding two registered, active agents.
     ///
-    /// `issuer` must authorize the call (typically the registry operator or
-    /// one of the parties' owners). The full certificate document stays
-    /// off-chain; only its SHA-256 hash is anchored here.
+    /// `issuer` must be on the issuer list and authorize the call.
+    /// The full certificate document stays off-chain; only its SHA-256
+    /// hash is anchored here.
     pub fn issue_certificate(
         env: Env,
         issuer: Address,
@@ -175,6 +198,10 @@ impl AgentRegistryContract {
         cert_hash: BytesN<32>,
     ) -> Result<Certificate, Error> {
         issuer.require_auth();
+        let issuer_key = DataKey::Issuer(issuer.clone());
+        if !env.storage().persistent().has(&issuer_key) {
+            return Err(Error::NotIssuer);
+        }
         if agent_a == agent_b {
             return Err(Error::SameAgentTwice);
         }

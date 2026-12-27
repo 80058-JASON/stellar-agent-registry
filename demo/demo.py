@@ -43,6 +43,7 @@ class MockRegistry:
         return record
 
     def issue_certificate(self, issuer, agent_a, agent_b, cert_hash):
+        assert issuer == "GREGISTRY...", "NotIssuer"  # Only the initial issuer in this demo.
         assert agent_a != agent_b, "SameAgentTwice"
         for party in (agent_a, agent_b):
             assert party in self.agents, "AgentNotFound"
