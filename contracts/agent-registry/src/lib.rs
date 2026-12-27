@@ -95,6 +95,17 @@ pub enum Error {
     NotOwner = 9,
 }
 
+// Aim for four weeks at five seconds per ledger. Renew in the last two
+// weeks so frequent mutations don't pay for tiny extensions every time.
+fn extend_registry_ttl(env: &Env, keys: &[DataKey]) {
+    const TARGET: u32 = 28 * 17_280;
+    const THRESHOLD: u32 = TARGET / 2;
+    env.storage().instance().extend_ttl(THRESHOLD, TARGET);
+    for key in keys {
+        env.storage().persistent().extend_ttl(key, THRESHOLD, TARGET);
+    }
+}
+
 #[contract]
 pub struct AgentRegistryContract;
 
@@ -104,7 +115,9 @@ impl AgentRegistryContract {
     pub fn __constructor(env: Env, admin: Address) {
         let storage = env.storage().persistent();
         storage.set(&DataKey::Admin, &admin);
-        storage.set(&DataKey::Issuer(admin), &true);
+        let issuer = DataKey::Issuer(admin);
+        storage.set(&issuer, &true);
+        extend_registry_ttl(&env, &[DataKey::Admin, issuer]);
     }
 
     /// Grant or withdraw permission to issue new certificates. This does not
@@ -116,8 +129,10 @@ impl AgentRegistryContract {
         let key = DataKey::Issuer(issuer);
         if authorized {
             storage.set(&key, &true);
+            extend_registry_ttl(&env, &[DataKey::Admin, key]);
         } else {
             storage.remove(&key);
+            extend_registry_ttl(&env, &[DataKey::Admin]);
         }
     }
 
@@ -153,6 +168,7 @@ impl AgentRegistryContract {
         env.storage()
             .instance()
             .set(&DataKey::AgentCount, &(count + 1));
+        extend_registry_ttl(&env, &[key]);
         env.events()
             .publish((symbol_short!("agent"), symbol_short!("register")), identity_hash);
         Ok(record)
@@ -180,6 +196,7 @@ impl AgentRegistryContract {
         }
         record.active = false;
         env.storage().persistent().set(&key, &record);
+        extend_registry_ttl(&env, &[key]);
         env.events()
             .publish((symbol_short!("agent"), symbol_short!("deactiv")), identity_hash);
         Ok(())
@@ -205,11 +222,13 @@ impl AgentRegistryContract {
         if agent_a == agent_b {
             return Err(Error::SameAgentTwice);
         }
-        for party in [&agent_a, &agent_b] {
+        let party_a = DataKey::Agent(agent_a.clone());
+        let party_b = DataKey::Agent(agent_b.clone());
+        for party in [&party_a, &party_b] {
             let record: AgentRecord = env
                 .storage()
                 .persistent()
-                .get(&DataKey::Agent(party.clone()))
+                .get(party)
                 .ok_or(Error::AgentNotFound)?;
             if !record.active {
                 return Err(Error::AgentInactive);
@@ -236,6 +255,7 @@ impl AgentRegistryContract {
         env.storage()
             .instance()
             .set(&DataKey::CertCount, &(count + 1));
+        extend_registry_ttl(&env, &[key, issuer_key, party_a, party_b]);
         env.events()
             .publish((symbol_short!("cert"), symbol_short!("issue")), cert_hash);
         Ok(cert)
@@ -273,6 +293,7 @@ impl AgentRegistryContract {
         }
         cert.status = CertStatus::Revoked;
         env.storage().persistent().set(&key, &cert);
+        extend_registry_ttl(&env, &[key]);
         env.events()
             .publish((symbol_short!("cert"), symbol_short!("revoke")), cert_hash);
         Ok(())

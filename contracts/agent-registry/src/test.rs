@@ -163,3 +163,17 @@ fn revoke_unknown_certificate_rejected() {
     let result = client.try_revoke_certificate(&hash(&env, 123));
     assert_eq!(result, Err(Ok(Error::CertificateNotFound)));
 }
+
+#[test]
+fn verification_stays_read_only_past_minimum_ttl() {
+    let (env, client, issuer) = setup();
+    let (_, a) = register(&env, &client, 1);
+    let (_, b) = register(&env, &client, 2);
+    let id = hash(&env, 7);
+    let cert = client.issue_certificate(&issuer, &a, &b, &id);
+
+    let ledger = env.ledger();
+    ledger.set_sequence_number(ledger.sequence() + ledger.get().min_persistent_entry_ttl + 1);
+    assert_eq!(client.verify_certificate(&id), Some(cert));
+    assert_eq!(env.cost_estimate().resources().write_entries, 0);
+}
