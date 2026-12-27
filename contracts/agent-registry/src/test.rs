@@ -3,13 +3,14 @@
 use super::*;
 use soroban_sdk::testutils::{Address as _, Ledger};
 
-fn setup() -> (Env, AgentRegistryContractClient<'static>) {
+fn setup() -> (Env, AgentRegistryContractClient<'static>, Address) {
     let env = Env::default();
     env.mock_all_auths();
     env.ledger().set_timestamp(1_767_225_600); // 2026-01-01T00:00:00Z
-    let contract_id = env.register(AgentRegistryContract, ());
+    let admin = Address::generate(&env);
+    let contract_id = env.register(AgentRegistryContract, (&admin,));
     let client = AgentRegistryContractClient::new(&env, &contract_id);
-    (env, client)
+    (env, client, admin)
 }
 
 fn hash(env: &Env, byte: u8) -> BytesN<32> {
@@ -29,7 +30,7 @@ fn register(env: &Env, client: &AgentRegistryContractClient, byte: u8) -> (Addre
 
 #[test]
 fn register_and_get_agent() {
-    let (env, client) = setup();
+    let (env, client, _) = setup();
     let (owner, identity) = register(&env, &client, 1);
 
     let record = client.get_agent(&identity).expect("agent must exist");
@@ -43,7 +44,7 @@ fn register_and_get_agent() {
 
 #[test]
 fn duplicate_registration_rejected() {
-    let (env, client) = setup();
+    let (env, client, _) = setup();
     let (_, identity) = register(&env, &client, 1);
     let other = Address::generate(&env);
     let result = client.try_register_agent(
@@ -56,10 +57,9 @@ fn duplicate_registration_rejected() {
 
 #[test]
 fn full_certificate_lifecycle() {
-    let (env, client) = setup();
+    let (env, client, issuer) = setup();
     let (_, agent_a) = register(&env, &client, 1);
     let (_, agent_b) = register(&env, &client, 2);
-    let issuer = Address::generate(&env);
     let cert_hash = hash(&env, 7);
 
     // Not issued yet.
@@ -90,10 +90,40 @@ fn full_certificate_lifecycle() {
 }
 
 #[test]
+fn issuer_permission_controls_only_new_certificates() {
+    let (env, client, admin) = setup();
+    let (owner, agent_a) = register(&env, &client, 1);
+    let (_, agent_b) = register(&env, &client, 2);
+    let cert_hash = hash(&env, 7);
+
+    // Owning an agent does not confer permission to issue.
+    let result = client.try_issue_certificate(&owner, &agent_a, &agent_b, &cert_hash);
+    assert_eq!(result, Err(Ok(Error::NotIssuer)));
+    assert!(client.verify_certificate(&cert_hash).is_none());
+    assert!(!client.is_valid(&cert_hash));
+    assert_eq!(client.certificate_count(), 0);
+
+    client.set_issuer(&owner, &true);
+    assert_eq!(env.auths()[0].0, admin);
+    let cert = client.issue_certificate(&owner, &agent_a, &agent_b, &cert_hash);
+    assert_eq!(env.auths()[0].0, owner);
+
+    client.set_issuer(&owner, &false);
+    assert_eq!(env.auths()[0].0, admin);
+    let result = client.try_issue_certificate(&owner, &agent_a, &agent_b, &hash(&env, 8));
+    assert_eq!(result, Err(Ok(Error::NotIssuer)));
+    assert_eq!(client.certificate_count(), 1);
+    assert_eq!(client.verify_certificate(&cert_hash), Some(cert));
+    assert!(client.is_valid(&cert_hash));
+    client.revoke_certificate(&cert_hash);
+    assert_eq!(env.auths()[0].0, owner);
+    assert!(!client.is_valid(&cert_hash));
+}
+
+#[test]
 fn issue_requires_two_distinct_registered_agents() {
-    let (env, client) = setup();
+    let (env, client, issuer) = setup();
     let (_, agent_a) = register(&env, &client, 1);
-    let issuer = Address::generate(&env);
 
     // Same agent twice.
     let result = client.try_issue_certificate(&issuer, &agent_a, &agent_a, &hash(&env, 7));
@@ -106,10 +136,9 @@ fn issue_requires_two_distinct_registered_agents() {
 
 #[test]
 fn duplicate_certificate_rejected() {
-    let (env, client) = setup();
+    let (env, client, issuer) = setup();
     let (_, agent_a) = register(&env, &client, 1);
     let (_, agent_b) = register(&env, &client, 2);
-    let issuer = Address::generate(&env);
     let cert_hash = hash(&env, 7);
     client.issue_certificate(&issuer, &agent_a, &agent_b, &cert_hash);
     let result = client.try_issue_certificate(&issuer, &agent_b, &agent_a, &cert_hash);
@@ -118,20 +147,19 @@ fn duplicate_certificate_rejected() {
 
 #[test]
 fn deactivated_agent_cannot_receive_certificates() {
-    let (env, client) = setup();
+    let (env, client, issuer) = setup();
     let (_, agent_a) = register(&env, &client, 1);
     let (_, agent_b) = register(&env, &client, 2);
     client.deactivate_agent(&agent_b);
     assert!(!client.get_agent(&agent_b).unwrap().active);
 
-    let issuer = Address::generate(&env);
     let result = client.try_issue_certificate(&issuer, &agent_a, &agent_b, &hash(&env, 7));
     assert_eq!(result, Err(Ok(Error::AgentInactive)));
 }
 
 #[test]
 fn revoke_unknown_certificate_rejected() {
-    let (env, client) = setup();
+    let (env, client, _) = setup();
     let result = client.try_revoke_certificate(&hash(&env, 123));
     assert_eq!(result, Err(Ok(Error::CertificateNotFound)));
 }

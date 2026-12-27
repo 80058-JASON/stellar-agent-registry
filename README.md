@@ -60,14 +60,21 @@ identity continuity across model upgrades.
 
 | Function | Auth | Description |
 |---|---|---|
+| `set_issuer(issuer, authorized)` | admin | Grant or withdraw permission to issue new certificates |
 | `register_agent(owner, identity_hash, metadata_uri)` | owner | Claim an identity hash (first-come, duplicates rejected) |
 | `get_agent(identity_hash)` | — | Fetch an agent record |
 | `deactivate_agent(identity_hash)` | owner | Stop new certificates for this identity |
-| `issue_certificate(issuer, agent_a, agent_b, cert_hash)` | issuer | Bind two active agents to a certificate hash |
+| `issue_certificate(issuer, agent_a, agent_b, cert_hash)` | authorized issuer | Bind two active agents to a certificate hash |
 | `verify_certificate(cert_hash)` | — | Public record or `None` |
 | `is_valid(cert_hash)` | — | Exists and not revoked |
 | `revoke_certificate(cert_hash)` | issuer | Permanent, visible revocation |
 | `agent_count()` / `certificate_count()` | — | Registry statistics |
+
+Deployment sets a permanent admin who starts as the only authorized
+issuer. The admin can change issuer permissions, including its own, with
+`set_issuer`. Owning an agent does not grant issuance rights. An issuer
+outside the list gets `NotIssuer`. Removing an issuer leaves existing
+certificates valid until revoked by their original issuer.
 
 Typed errors cover duplicate registration, unknown/inactive agents,
 same-agent certificates, duplicate certificates, and double revocation.
@@ -97,7 +104,7 @@ stellar contract build
 stellar keys generate --global alice --network testnet --fund
 stellar contract deploy \
   --wasm target/wasm32v1-none/release/agent_registry.wasm \
-  --source alice --network testnet
+  --source alice --network testnet -- --admin "$(stellar keys public-key alice)"
 ```
 
 ## Why Stellar
